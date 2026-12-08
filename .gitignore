@@ -1,0 +1,15 @@
+/bin/
+/build/
+/events/
+/config.json
+/install_receipt.json
+/board_shared_assets/
+/tokenizer/
+__pycache__/
+*.o
+*.d
+*.so
+*.rknn
+*.onnx
+*.bin
+!assets/visual/fixture/*.bin

@@ -1,0 +1,6 @@
+# Third-party notices
+
+- **Qwen3.5-0.8B** is the upstream model and tokenizer under Apache-2.0. The pinned base provenance revision is `2fc06364715b967f1860aea9cf38778875588b17` (byte-identical checkpoint and tokenizer files on ModelScope at `4d58a7b524cd33ed843d5125be8cd8f0a452d9bf`). Board model assets are derived conversions. The model bundle carries the upstream license and provenance. [Upstream model (ModelScope)](https://modelscope.cn/models/Qwen/Qwen3.5-0.8B) · [Upstream revision (HF)](https://huggingface.co/Qwen/Qwen3.5-0.8B/tree/2fc06364715b967f1860aea9cf38778875588b17)
+- **Rockchip RKNN Toolkit2 and Runtime** are obtained independently from the vendor. Use the `v2.3.2` release and check its official terms and checksum. [RKNN Toolkit2](https://github.com/airockchip/rknn-toolkit2/tree/v2.3.2)
+- **OpenCV** and the libraries linked into the visual runner are part of the ARM64 build inputs. See the component license files included with the Release attachments and the build instructions for the matching OpenCV version. [OpenCV 3.4.5](https://github.com/opencv/opencv/tree/3.4.5)
+- **Example drawings** are original renderings released under Apache-2.0, Copyright 2026 violetloves. A depicts the outdoors and B depicts a kitchen. The broken JPEG is a locally generated decoder test input. See [sample provenance](assets/visual/images/README.md).

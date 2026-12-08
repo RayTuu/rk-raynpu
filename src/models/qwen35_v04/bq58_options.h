@@ -1,0 +1,5 @@
+#pragma once
+#include <cstdint>
+#include <atomic>
+#include <string>
+namespace bq58 { extern bool hotpath_lean; extern bool pack_p01; extern bool pack_neon; extern bool pack_direct; extern bool pack_direct_output, pack_scatter_finite, pack_head_workspace, pack_head_move, pack_head_fuse, pack_block_workspace; extern bool pack_verify_consumed; extern int conv_policy; extern bool conv_audit, block_workspace_audit; extern std::string block_workspace_audit_path; extern std::atomic<bool> conv_fault_armed, conv_fault_detected, head_fault_detected; extern int conv_fault_layer, conv_fault_position, conv_fault_lane; extern std::string conv_audit_path, conv_audit_case, conv_audit_phase; extern bool task_cpu_time; extern bool diagnostic_counters; extern std::atomic<std::uint64_t> guard_scans, guard_cert_ok, finite_cert_ok, task_cpu_calls, block_cert_ok, cpu_input_cert_ok, diag_prefill_snapshot, diag_decode_history, diag_head_evidence, diag_head_streams, diag_linear_timing; extern std::uint64_t engine_generation; extern int guard_test_region, guard_test_m; extern bool guard_test_last, guard_test_armed, guard_test_detected; }

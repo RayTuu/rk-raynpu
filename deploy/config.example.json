@@ -1,0 +1,27 @@
+{
+  "schema": "RK_RAYNPU_CONFIG_V1",
+  "board": "user@board.example",
+  "model_revision": "2fc06364715b967f1860aea9cf38778875588b17",
+  "tokenizer_model": "./tokenizer",
+  "tokenizer_python": "python3",
+  "events_dir": "./events",
+  "board_shared_assets_root": "/srv/rk-raynpu/shared",
+  "board_install_root": "/srv/rk-raynpu/install",
+  "text": {
+    "board_root": "/srv/rk-raynpu/install/text",
+    "package_root": "/srv/rk-raynpu/shared/h24",
+    "binary_sha256": "73f2cbf934cf8a3c63f8070601d8023e78c408faeefe4a1bc057af2f5c81493f",
+    "runtime_sha256": "d31fc19c85b85f6091b2bd0f6af9d962d5264a4e410bfb536402ec92bac738e8",
+    "validate_head": "OVERLAP_D",
+    "build": "qwen35-text-rk3588-aarch64",
+    "prefill_validate_head": "SERIAL"
+  },
+  "visual": {
+    "board_root": "/srv/rk-raynpu/install/visual",
+    "deployment_name": "rk-raynpu-v0.1.0",
+    "binary_sha256": "8b54bf48072c29cd93d43181d2d9d00b069afb9513f1c0cf8b6ae1c69c5e5b37",
+    "build": "qwen35-vision-rk3588-aarch64",
+    "dump_tensors": false
+  },
+  "binary_dir": "./bin"
+}
