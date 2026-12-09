@@ -27,6 +27,7 @@ struct Q10TextResult {
   double prefill_ms = 0.0;
   double decode_ms = 0.0;
   double total_ms = 0.0;
+  std::uint64_t diag_construct_done = 0, diag_reset_done = 0, diag_lookup_done = 0, diag_rope_done = 0;
   std::string state_digest;
   std::string recovery_json = "null";
   std::string numeric_json = "null";
@@ -44,6 +45,19 @@ std::size_t Q10RequestCapacity() {
   Require(end != raw && *end == '\0' && (value == 64 || value == 128 || value == 256),
           "Q10_REQUEST_CAPACITY must be 64, 128 or 256");
   return static_cast<std::size_t>(value);
+}
+
+std::size_t Q10MaxNewTokens() {
+  const char* raw = std::getenv("Q10_MAX_NEW_TOKENS");
+  if (raw == nullptr || *raw == '\0') return 16;
+  const std::string value(raw);
+  Require(std::all_of(value.begin(), value.end(), [](char c) { return c >= '0' && c <= '9'; }),
+          "Q10_MAX_NEW_TOKENS must be a strict integer in 1..255");
+  char* end = nullptr;
+  const unsigned long n = std::strtoul(raw, &end, 10);
+  Require(end && *end == '\0' && n >= 1 && n <= 255,
+          "Q10_MAX_NEW_TOKENS must be in 1..255");
+  return static_cast<std::size_t>(n);
 }
 
 std::size_t Q10PrefillWidth() {
@@ -258,7 +272,7 @@ std::string Q10TextResultJson(const Q10TextResult& result, const std::string& mo
        << ",\"runtime_sha256\":" << Quote(g_runtime_sha)
        << ",\"prefill_validate_head\":" << Quote(Q10PrefillOverlap() ? "OVERLAP" : "SERIAL")
        << ",\"decode_validate_head\":" << Quote(bq622::overlap_decode ? "OVERLAP_D" : "SERIAL")
-       << ",\"input_length\":" << input_length << ",\"capacity\":" << capacity
+       << ",\"input_length\":" << input_length << ",\"max_new_tokens\":" << Q10MaxNewTokens() << ",\"capacity\":" << capacity
        << ",\"prefill_width\":" << prefill_width
        << ",\"published_ids\":[";
   for (std::size_t i = 0; i < result.published.size(); ++i)
@@ -289,6 +303,10 @@ std::string Q10TextResultJson(const Q10TextResult& result, const std::string& mo
        << ",\"first_publish_ns\":" << result.first_publish_ns
        << ",\"last_publish_ns\":" << result.last_publish_ns
        << ",\"return_ns\":" << result.return_ns
+       << ",\"diag_construct_done_ns\":" << result.diag_construct_done
+       << ",\"diag_reset_done_ns\":" << result.diag_reset_done
+       << ",\"diag_lookup_done_ns\":" << result.diag_lookup_done
+       << ",\"diag_rope_done_ns\":" << result.diag_rope_done
        << ",\"state_digest\":" << result.state_digest
        << ",\"recovery\":" << result.recovery_json
        << ",\"numeric\":" << result.numeric_json
@@ -296,18 +314,23 @@ std::string Q10TextResultJson(const Q10TextResult& result, const std::string& mo
   return json.str();
 }
 
+std::vector<char> g_q11_acceptance_before;
+std::size_t g_q11_acceptance_position=0, g_q11_acceptance_published=0, g_q11_acceptance_feedback=0;
+
 std::string RunQ10Text(const std::string& mode, const std::string& output,
                        const std::vector<std::int64_t>& ids,
                        std::vector<std::unique_ptr<MatmulEngine>>& engines,
                        bq5117::GraphRuntime& graphs,
                        language_output::HeadBackend& backend,
                        std::size_t expected_contexts, double matmul_init_ms,
-                       double graph_init_ms, bool close_owner = true) {
+                       double graph_init_ms, state::RequestState& external_request) {
   (void)matmul_init_ms;
   (void)graph_init_ms;
+  (void)graphs;
+  (void)expected_contexts;
   Require(mode == "CHECKS" || mode == "TIMING" || mode == "QUALITY",
           "Q10_MODE must be CHECKS, TIMING or QUALITY");
-  Require(ids.size() >= 1 && ids.size() <= 241, "Q10 prompt length is outside the 1..241 contract");
+  Require(ids.size() >= 1 && ids.size() <= 255, "Q10 prompt length is outside the 1..255 contract");
   Require(engines.size() == 24 && g_bq54_gdn_execution_context.parallel_heads &&
               bq510::options.state_reuse && bq642::neon_prefill && bq622::simd_decode,
           "Q10 frozen owner and NEON4 configuration is incomplete");
@@ -320,7 +343,16 @@ std::string RunQ10Text(const std::string& mode, const std::string& output,
   const std::size_t prefill_width = Q10PrefillWidth();
   const bool pad_to_m25 = Q10PrefillPadToM25(input_length);
   const bool prefill_overlap = Q10PrefillOverlap();
-  Require(input_length + 15 <= capacity, "Q10 request capacity is too small for input plus cap16");
+  const std::size_t cap = Q10MaxNewTokens();
+  Require(input_length + cap - 1 <= capacity && external_request.capacity() >= capacity,
+          "Q10 request capacity is too small for input and requested cap");
+  std::vector<std::int64_t> fixed_feedback;
+  if (const char* fixed = std::getenv("Q10_FIXED_FEEDBACK_IDS")) {
+    fixed_feedback = ReadI64(fixed);
+    Require(fixed_feedback.size() <= cap - 1, "Q10 fixed feedback exceeds cap Decode slots");
+    for (const auto token : fixed_feedback)
+      Require(token >= 0 && token < 248320, "Q10 fixed feedback token is outside vocabulary");
+  }
   const std::size_t graph_before = VisionCountsNow712(engines).graphs;
   const std::size_t node_before = VisionCountsNow712(engines).nodes;
   const std::size_t run_before = VisionCountsNow712(engines).runs;
@@ -328,15 +360,23 @@ std::string RunQ10Text(const std::string& mode, const std::string& output,
   result.accept_ns = MonotonicNs(Clock::now());
   const bool cap_only = std::getenv("Q10_STOP_POLICY") != nullptr &&
                         std::string(std::getenv("Q10_STOP_POLICY")) == "CAP_ONLY";
-  state::RequestState request(g_active_layers, capacity);
+  const bool q11_diag = std::getenv("Q11_DIAG_TIMING") && std::string(std::getenv("Q11_DIAG_TIMING")) == "1";
+  const bool q11_parent_diag = q11_diag && std::getenv("Q11_DIAG_PARENT") && std::string(std::getenv("Q11_DIAG_PARENT")) == "1";
+  std::unique_ptr<state::RequestState> diagnostic_request;
+  if (q11_parent_diag) diagnostic_request.reset(new state::RequestState(g_active_layers, capacity));
+  state::RequestState& request = diagnostic_request ? *diagnostic_request : external_request;
+  if (q11_diag) result.diag_construct_done = MonotonicNs(Clock::now());
   request.Reset();
+  if (q11_diag) result.diag_reset_done = MonotonicNs(Clock::now());
   std::vector<float> input = LookupEmbedding(ids);
+  if (q11_diag) result.diag_lookup_done = MonotonicNs(Clock::now());
   const std::size_t physical_input_length = input_length;
   std::vector<q712::Rope> rope(physical_input_length);
   for (std::size_t i = 0; i < physical_input_length; ++i) {
     const auto p = static_cast<std::int64_t>(i);
     rope[i] = {{p, p, p}};
   }
+  if (q11_diag) result.diag_rope_done = MonotonicNs(Clock::now());
   const auto prefill_start = Clock::now();
   const std::string numeric_root = (std::getenv("Q10_CAPTURE_NUMERIC") &&
                                     std::string(std::getenv("Q10_CAPTURE_NUMERIC")) == "1")
@@ -386,14 +426,6 @@ std::string RunQ10Text(const std::string& mode, const std::string& output,
           "Q10 Prefill did not commit and publish exactly once");
   if (result.last_publish_ns == 0) result.last_publish_ns = result.first_publish_ns;
 
-  std::vector<std::int64_t> fixed_feedback;
-  if (const char* fixed = std::getenv("Q10_FIXED_FEEDBACK_IDS")) {
-    fixed_feedback = ReadI64(fixed);
-    Require(fixed_feedback.size() <= 15, "Q10 fixed feedback exceeds cap16 Decode slots");
-    for (const auto token : fixed_feedback)
-      Require(token >= 0 && token < 248320, "Q10 fixed feedback token is outside vocabulary");
-  }
-  const std::size_t cap = 16;
   const auto decode_start = Clock::now();
   while (result.published.size() < cap && result.stop_reason.empty()) {
     const std::size_t position = request.position();
@@ -404,8 +436,19 @@ std::string RunQ10Text(const std::string& mode, const std::string& output,
     if (Q10FaultMatches("DECODE_BEFORE_COMMIT", position, input_length))
       throw std::runtime_error("Q10_INJECT_DECODE_BEFORE_COMMIT");
     std::vector<float> normalized, logits, raw_hidden;
+    const char* fault_mode=std::getenv("Q10_FAIL_STAGE");
+    const bool audit_fault=fault_mode && std::string(fault_mode)=="Q11_DECODE_LAYER";
+    bool audit_fired=false;
+    if (audit_fault) {
+      g_q11_acceptance_before=Q10EffectiveStateBytes(request.Snapshot());
+      g_q11_acceptance_position=request.position();
+      g_q11_acceptance_published=result.published.size();
+      g_q11_acceptance_feedback=result.feedback.size();
+      MakeDir(output+"/fault");
+      Q10SaveBytes(output+"/fault/before.bin",g_q11_acceptance_before);
+    }
     auto head = Q10ExecuteStep(request, input_hidden.data(), 1, position, &d_rope, engines,
-        backend, true, bq622::overlap_decode, 1, -1, nullptr, false,
+        backend, true, bq622::overlap_decode, 1, audit_fault ? 4 : -1, audit_fault ? &audit_fired : nullptr, false,
         numeric_root.empty() ? nullptr : &normalized,
         numeric_root.empty() ? nullptr : &logits, numeric_root.empty() ? nullptr : &raw_hidden);
     if (!numeric_root.empty()) {
@@ -447,32 +490,44 @@ std::string RunQ10Text(const std::string& mode, const std::string& output,
       counts.graphs - graph_before, counts.nodes - node_before, counts.runs - run_before,
       capacity, prefill_width, before_telemetry, after_telemetry);
 
-  // Q7's isolated branch owns all resources and therefore closes them here.
-  request.Close();
-  if (!close_owner) {
-    Require(g_bq54_workers->quiescent(), "Q10 workers not quiescent between requests");
-    MakeDir(output);
-    WriteText(output + "/Q10_READY.json", "{\"mode\":" + Quote(mode) + "}\n");
-    WriteText(output + "/route_report.json", route + "\n");
-    return route;
-  }
-  Require(g_bq54_workers->quiescent(), "Q10 workers not quiescent before close");
-  g_bq54_workers->Close();
-  std::size_t closed = 0;
-  for (auto& engine : engines) {
-    (void)engine->Close();
-    closed += engine->close_success_count;
-  }
-  graphs.CloseAndRecord();
-  auto* sharded_backend = dynamic_cast<bq58::ShardedLanguageHeadBackend*>(&backend);
-  Require(sharded_backend != nullptr, "Q10 requires the accepted Sharded Graph language head");
-  Require(sharded_backend->Close(), "Q10 language head close failed");
-  g_active_language_head_backend = nullptr;
-  Require(closed == expected_contexts && g_bq54_workers->closed(), "Q10 owner close coverage invalid");
+  Require(g_bq54_workers->quiescent(), "Q10 workers not quiescent between requests");
   MakeDir(output);
   WriteText(output + "/Q10_READY.json", "{\"mode\":" + Quote(mode) + "}\n");
   WriteText(output + "/route_report.json", route + "\n");
   return route;
+}
+
+void Q11CloseTextOwner(state::RequestState& request,
+                       std::vector<std::unique_ptr<MatmulEngine>>& engines,
+                       bq5117::GraphRuntime& graphs, language_output::HeadBackend& backend,
+                       std::size_t expected_contexts, const std::string& output_root) {
+  bool state_closed=false, worker_closed=false, graphs_closed=false, head_closed=false;
+  std::string errors;
+  const auto capture=[&](const char* where, const std::exception& error) {
+    if (!errors.empty()) errors += "; ";
+    errors += std::string(where)+": "+error.what();
+  };
+  try { request.Close(); state_closed=true; } catch (const std::exception& e) { capture("state",e); }
+  try {
+    Require(g_bq54_workers && g_bq54_workers->quiescent(), "Q10 workers not quiescent before close");
+    g_bq54_workers->Close(); worker_closed=g_bq54_workers->closed();
+  } catch (const std::exception& e) { capture("workers",e); }
+  std::size_t closed=0;
+  for (auto& engine : engines) {
+    try { (void)engine->Close(); } catch (const std::exception& e) { capture("matmul",e); }
+    closed += engine->close_success_count;
+  }
+  try { graphs.CloseAndRecord(); graphs_closed=true; } catch (const std::exception& e) { capture("graphs",e); }
+  auto* head=dynamic_cast<bq58::ShardedLanguageHeadBackend*>(&backend);
+  try { head_closed=head && head->Close(); } catch (const std::exception& e) { capture("head",e); }
+  g_active_language_head_backend=nullptr;
+  WriteText(output_root+"/Q11_RESOURCES_CLOSED.json", "{\"request_state_closed\":"+
+    std::string(state_closed?"true":"false")+",\"workers_closed\":"+(worker_closed?"true":"false")+
+    ",\"matmul_closed\":"+std::to_string(closed)+",\"matmul_expected\":"+std::to_string(expected_contexts)+
+    ",\"ffn_graphs_closed\":"+(graphs_closed?std::to_string(graphs.count()):"null")+
+    ",\"head_shards_closed\":"+(head_closed?"3":"null")+",\"errors\":"+Quote(errors)+"}\n");
+  Require(state_closed && worker_closed && closed==expected_contexts && graphs_closed && head_closed,
+          "Q11 resource close incomplete: "+errors);
 }
 
 // Recovery is deliberately a separate runner.  It exercises the real

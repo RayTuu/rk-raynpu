@@ -14104,6 +14104,20 @@ int main(int argc, char** argv) {
                     g_h24_matmul_context_policy == "resident-per-projection",
                 "init-only requires H24 resident-per-projection contexts");
       if (const char* q72 = std::getenv("Q72_MODE")) {
+        if (std::string(q72) == "DAEMON") {
+          Require(mode == "q5-sequence" && route == "H24_GREEDY_MM", "Q11 visual daemon requires H24");
+          MakeDir(output_root);
+          const auto model=Environment72("Q72_VISION");
+          Require(adapter::sha256_file(model)=="5f69be3b69d55db4fdc446246c1d265c9aec919607db4ae6ea8942f4554f86d7", "Q11 vision model SHA mismatch");
+          (void)Metadata72(Environment72("Q72_FIXTURE"));
+          Require(ReadMemAvailableKiB() >= 2u*1024u*1024u,"Q11 memory floor before vision init");
+          g_q11_vision_begin=MonotonicNs(Clock::now());
+          g_q11_vision_owner.reset(new VisionEncoder72(model));
+          g_q11_vision_ready=MonotonicNs(Clock::now());
+          WriteText(output_root+"/Q11_VISION_INIT.json", "{\"vision_init_begin_ns\":"+std::to_string(g_q11_vision_begin)+
+                    ",\"vision_init_done_ns\":"+std::to_string(g_q11_vision_ready)+
+                    ",\"h24_init_begin_ns\":"+std::to_string(MonotonicNs(Clock::now()))+"}\n");
+        }
         if (std::string(q72) == "JPEG") {
           Require(mode == "q5-sequence" && route == "H24_GREEDY_MM", "JPEG requires H24 q5-sequence");
           MakeDir(output_root);

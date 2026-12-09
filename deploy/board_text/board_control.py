@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import fcntl
 import json
 import os
 from pathlib import Path
 import signal
 import shutil
 import subprocess
+import struct
 import time
 
 _config = json.loads((Path(__file__).resolve().parent / "text_config.json").read_text())
@@ -73,6 +75,19 @@ def snapshot() -> dict:
             "policy": policies, "meminfo": mem}
 
 
+
+def external_model_processes():
+    """Read-only maintenance-window check; third-party processes do not honor Q11 flock."""
+    found=[]
+    for entry in Path('/proc').iterdir():
+        if not entry.name.isdigit(): continue
+        try:
+            exe=os.path.basename(os.readlink(entry/'exe')).lower()
+            if any(key in exe for key in ('qwen35', 'rknn_llm', 'rkllm', 'llama-server')):
+                found.append({'pid':int(entry.name),'exe':exe,'identity':identity(int(entry.name))})
+        except (OSError,ValueError): continue
+    return found
+
 def run(args: argparse.Namespace) -> int:
     event = args.event
     if args.profile:
@@ -84,16 +99,18 @@ def run(args: argparse.Namespace) -> int:
         raise SystemExit("refuse to overwrite existing event")
     input_path = Path(args.input).resolve(strict=True)
     data = input_path.read_bytes()
-    # Keep the controller permissive through the binary's hard 241-token
-    # contract so an explicit 242-token rejection reaches the real decoder
-    # and is retained as a board event rather than a host-side precheck.
-    if not data or len(data) % 8 or len(data) // 8 > 256:
-        raise SystemExit("input must contain 1..256 little-endian int64 IDs")
-    if args.mode == "RECOVERY" and not args.recovery_case:
-        raise SystemExit("RECOVERY mode requires --recovery-case")
-    if args.mode != "RECOVERY" and args.recovery_case:
-        raise SystemExit("--recovery-case is only valid with --mode RECOVERY")
     event_root.mkdir(parents=True)
+    def reject(reason):
+        atomic(event_root / "DONE.json", {"schema":"Q11_REJECT_V1", "event":event,
+            "state":"REJECTED", "reason":reason, "input_sha256":hashlib.sha256(data).hexdigest(),
+            "device_initializations":0, "published_ids":[]})
+        raise SystemExit(reason)
+    if not data or len(data) % 8 or len(data) // 8 > 255:
+        reject("input must contain 1..255 little-endian int64 IDs")
+    tokens = struct.unpack("<%dq" % (len(data)//8), data)
+    if any(token < 0 or token >= 248320 for token in tokens): reject("input token outside vocabulary")
+    if not 1 <= args.max_new_tokens <= 255: reject("max-new-tokens must be in 1..255")
+    if len(tokens) + args.max_new_tokens - 1 > args.capacity: reject("request exceeds capacity")
     event_input = event_root / "input_ids.i64le.bin"
     event_input.write_bytes(data)
     expected_sha = sha(event_input)
@@ -104,11 +121,19 @@ def run(args: argparse.Namespace) -> int:
                 # overlap-prefill dispatcher is a different route and must
                 # stay disabled even when the VOCAB3 head is parallel.
                 "BQ63_PREFILL_HEAD": "OFF",
+                "Q10_MAX_NEW_TOKENS": str(args.max_new_tokens),
                 "Q10_REQUEST_CAPACITY": str(args.capacity),
                 "Q10_PREFILL_WIDTH": args.prefill_width,
                 "Q10_PREFILL_VALIDATE_HEAD": args.prefill_validate_head,
                 "QWEN_RUNTIME_PATH": str(RUNTIME),
                 "LD_LIBRARY_PATH": str(RUNTIME.parent)})
+    if args.q11_diag:
+        env["Q11_DIAG_TIMING"] = "1"
+    if args.q11_parent_diag:
+        env["Q11_DIAG_TIMING"] = "1"
+        env["Q11_DIAG_PARENT"] = "1"
+    if args.q11_sequence_fail_index is not None:
+        env["Q11_SEQUENCE_FAIL_AT"] = str(args.q11_sequence_fail_index)
     if args.runner_mode == "q5-sequence":
         env.update({"Q10_MODE": args.mode, "Q10_PREFILL_IDS": str(event_input)})
     else:
@@ -138,12 +163,16 @@ def run(args: argparse.Namespace) -> int:
         for line in sequence_path.read_text().splitlines():
             if line.strip():
                 path = Path(line.strip()).resolve(strict=True)
-                size = path.stat().st_size
-                if size == 0 or size % 8:
-                    raise SystemExit('invalid sequence input ID stream')
+                raw = path.read_bytes()
+                size = len(raw)
+                if size == 0 or size % 8 or size//8 > 255:
+                    reject('invalid sequence input ID stream')
+                sequence_tokens = struct.unpack('<%dq' % (size//8), raw)
+                if any(v < 0 or v >= 248320 for v in sequence_tokens): reject('sequence token outside vocabulary')
+                if len(sequence_tokens) + args.max_new_tokens - 1 > args.capacity: reject('sequence request exceeds capacity')
                 sequence_inputs.append({'path':str(path),'count':size//8,'sha256':sha(path)})
         if not sequence_inputs or len(sequence_inputs)>64:
-            raise SystemExit('sequence input count outside 1..64')
+            reject('sequence input count outside 1..64')
     for width in (8, 16):
         directory=getattr(args, f'graph_m{width}_dir')
         digest=getattr(args, f'graph_m{width}_sha')
@@ -154,10 +183,9 @@ def run(args: argparse.Namespace) -> int:
             env[f'Q10_FFN_M{width}_INDEX_SHA256']=digest
             env[f'Q10_FFN_M{width}_LAYERS']=layers
     if args.fixed_feedback_ids:
-        import struct
         values = [int(item) for item in args.fixed_feedback_ids.split(",") if item]
-        if not values or len(values) > 15 or any(v < 0 or v >= 248320 for v in values):
-            raise SystemExit("fixed feedback must contain 1..15 vocabulary IDs")
+        if len(values) > args.max_new_tokens - 1 or any(v < 0 or v >= 248320 for v in values):
+            reject("fixed feedback exceeds cap or vocabulary")
         local = event_root / "fixed_feedback_ids.i64le.bin"
         local.write_bytes(struct.pack("<%dq" % len(values), *values))
         env["Q10_FIXED_FEEDBACK_IDS"] = str(local)
@@ -185,6 +213,27 @@ def run(args: argparse.Namespace) -> int:
         atomic(event_root / "DONE.json", done)
         print(json.dumps(done), flush=True)
         return 1
+    inherited_lock = os.environ.get("Q11_LOCK_FD")
+    owned_lock = None
+    lock_path = Path(_config.get("q11_device_lock", str(BOARD_ROOT.parent / "npu_owner.lock")))
+    if inherited_lock:
+        descriptor = int(inherited_lock)
+        st_fd, st_path = os.fstat(descriptor), lock_path.stat()
+        if (st_fd.st_dev, st_fd.st_ino) != (st_path.st_dev, st_path.st_ino): reject("inherited lock is not the Q11 device inode")
+        fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    if not inherited_lock:
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+        owned_lock = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+        try:
+            fcntl.flock(owned_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            os.close(owned_lock)
+            reject("device already owned; zero RKNN initialization")
+        inherited_lock = str(owned_lock)
+    external = external_model_processes()
+    if external:
+        if owned_lock is not None: os.close(owned_lock)
+        reject("external model process detected: " + json.dumps(external))
     before = snapshot()
     atomic(event_root / "RUNNING.json", {
         "schema": "Q104_BOARD_RUNNING_V1", "event": event,
@@ -208,7 +257,9 @@ def run(args: argparse.Namespace) -> int:
     started = time.monotonic()
     process = subprocess.Popen(command, cwd=BOARD_ROOT, env=env,
                                stdout=stdout, stderr=stderr,
-                               start_new_session=True, preexec_fn=limits)
+                               start_new_session=True, preexec_fn=limits,
+                               pass_fds=(int(inherited_lock),) if inherited_lock else ())
+    if owned_lock is not None: os.close(owned_lock)
     child = identity(process.pid)
     running = json.loads((event_root / "RUNNING.json").read_text())
     running.update({"child": child, "command": command,
@@ -287,8 +338,12 @@ def main() -> int:
     parser.add_argument("--causal-capture", action="store_true")
     parser.add_argument("--profile", choices=['COARSE','DETAIL'])
     parser.add_argument("--diagnostic-step", action="store_true")
+    parser.add_argument("--q11-diag", action="store_true")
+    parser.add_argument("--q11-parent-diag", action="store_true")
+    parser.add_argument("--q11-sequence-fail-index", type=int)
     parser.add_argument("--resource-sample", action="store_true")
     parser.add_argument("--cap-only", action="store_true")
+    parser.add_argument("--max-new-tokens", type=int, default=16)
     parser.add_argument("--pad-fill", type=float)
     parser.add_argument("--sequence-ids")
     for width in (8, 16):

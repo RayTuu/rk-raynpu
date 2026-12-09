@@ -102,10 +102,40 @@ class VisionEncoder72 {
   std::size_t calls_ = 0;
 };
 
+std::unique_ptr<VisionEncoder72> g_q11_vision_owner;
+std::uint64_t g_q11_vision_begin=0, g_q11_vision_ready=0;
+
 class BadJpeg72 : public std::runtime_error {
  public:
   using std::runtime_error::runtime_error;
 };
+
+// Budget is checked from JPEG SOF before OpenCV can allocate decoded pixels.
+void Q11JpegBudget72(const std::vector<std::uint8_t>& image) {
+  if (image.size()<4 || image.size()>8u*1024u*1024u || image[0]!=0xff || image[1]!=0xd8)
+    throw BadJpeg72("JPEG size or signature outside Q11 budget");
+  for (std::size_t i=2; i+3<image.size();) {
+    if (image[i++]!=0xff) throw BadJpeg72("invalid JPEG marker");
+    while (i<image.size() && image[i]==0xff) ++i;
+    if (i>=image.size()) break;
+    const unsigned marker=image[i++];
+    if (marker==0xd9 || marker==0xda) break;
+    if (marker==0x01 || (marker>=0xd0 && marker<=0xd7)) continue;
+    if (i+2>image.size()) break;
+    const std::size_t length=(static_cast<std::size_t>(image[i])<<8)|image[i+1];
+    if (length<2 || length>image.size()-i) throw BadJpeg72("invalid JPEG segment length");
+    const bool sof=(marker>=0xc0 && marker<=0xcf && marker!=0xc4 && marker!=0xc8 && marker!=0xcc);
+    if (sof) {
+      if (length<8) throw BadJpeg72("invalid JPEG SOF");
+      const std::size_t h=(static_cast<std::size_t>(image[i+3])<<8)|image[i+4];
+      const std::size_t w=(static_cast<std::size_t>(image[i+5])<<8)|image[i+6];
+      if (!w || !h || w>8192 || h>8192 || w*h>16777216u) throw BadJpeg72("JPEG dimensions exceed Q11 budget");
+      return;
+    }
+    i+=length;
+  }
+  throw BadJpeg72("JPEG SOF missing");
+}
 
 cv::Mat Preprocess72(const std::vector<std::uint8_t>& image) {
   if (image.size() < 2 || image[0] != 0xff || image[1] != 0xd8)
@@ -252,6 +282,7 @@ void RunOne72(const Request72& item, const std::string& output, const std::strin
     } else {
       const auto jpeg=ReadBytes(item.file);
       t1=MonotonicNs(Clock::now());
+      if (std::getenv("Q72_MODE") && std::string(std::getenv("Q72_MODE"))=="DAEMON") Q11JpegBudget72(jpeg);
       rgb=Preprocess72(jpeg);
       t2=MonotonicNs(Clock::now());
       fixture.features=encoder->Run(rgb);
@@ -309,7 +340,7 @@ std::string RunQ72(const std::string& mode, const std::string& output,
                    std::vector<std::unique_ptr<MatmulEngine>>& engines, bq5117::GraphRuntime& graphs,
                    language_output::HeadBackend& backend, std::size_t expected_contexts,
                    double matmul_init_ms, double graph_init_ms) {
-  Require(mode=="CHECKS" || mode=="TIMING" || mode=="JPEG", "Q72_MODE must be CHECKS, TIMING or JPEG");
+  Require(mode=="CHECKS" || mode=="TIMING" || mode=="JPEG" || mode=="DAEMON", "invalid Q72_MODE");
   auto* head=dynamic_cast<bq58::ShardedLanguageHeadBackend*>(&backend);
   Require(head && engines.size()==24 && g_bq54_gdn_execution_context.parallel_heads &&
           g_timing_fastpath && !g_collect_profile && bq510::options.state_reuse &&
@@ -324,7 +355,10 @@ std::string RunQ72(const std::string& mode, const std::string& output,
   const auto prior=Resources72();
   const auto init_begin=MonotonicNs(Clock::now());
   std::unique_ptr<VisionEncoder72> encoder;
-  if (mode != "JPEG") encoder.reset(new VisionEncoder72(model));
+  if (mode == "DAEMON") {
+    Require(g_q11_vision_owner != nullptr, "Q11 visual owner was not initialized before H24");
+    encoder=std::move(g_q11_vision_owner);
+  } else if (mode != "JPEG") encoder.reset(new VisionEncoder72(model));
   else Require(g_staged72.ready, "JPEG features must be staged before H24 init");
   const auto init_end=MonotonicNs(Clock::now());
   const auto resident=Resources72();
@@ -344,7 +378,37 @@ std::string RunQ72(const std::string& mode, const std::string& output,
   };
   std::exception_ptr failure;
   try {
-    if (mode=="CHECKS") {
+    if (mode=="DAEMON") {
+      const char* fifo=std::getenv("Q11_COMMAND_FIFO");
+      const char* event_base=std::getenv("Q11_DAEMON_EVENTS");
+      Require(fifo && event_base && fifo[0]=='/' && event_base[0]=='/', "Q11 visual daemon IPC paths required");
+      WriteText(output+"/Q11_ENGINE_READY.json", "{\"state\":\"READY\",\"physical_capacity\":256}\n");
+      std::ifstream commands(fifo);
+      Require(static_cast<bool>(commands), "Q11 visual FIFO open failed");
+      for (std::string event; std::getline(commands,event);) {
+        if (event=="STOP") break;
+        if (event.empty() || event.size()>100 || !std::all_of(event.begin(),event.end(),[](unsigned char c) {
+          return (c>='A' && c<='Z') || (c>='0' && c<='9') || c=='-' || c=='_';
+        })) continue;
+        const std::string root=std::string(event_base)+"/"+event;
+        bool failed=false;
+        try {
+          MakeDir(root+"/run");
+          const char* diag=std::getenv("Q11_VISION_DIAG_EVENTS");
+          const std::string selected=diag ? std::string(",")+diag+"," : std::string();
+          const bool dump=!selected.empty() && selected.find(","+event+",")!=std::string::npos;
+          RunOne72({"request","request",root+"/input.jpg",16,0,false,true,dump},
+                   root+"/run",fixture_root,metadata,encoder.get(),engines,*head,request,false);
+          WriteText(root+"/ENGINE_DONE.tmp","{\"state\":\"DONE\"}\n");
+        } catch (const std::exception& error) {
+          WriteText(root+"/ENGINE_DONE.tmp","{\"state\":\"FAIL\",\"error\":"+Quote(error.what())+"}\n");
+          failed=true;
+        }
+        Require(std::rename((root+"/ENGINE_DONE.tmp").c_str(),(root+"/ENGINE_DONE.json").c_str())==0,
+                "Q11 visual completion rename failed");
+        if (failed) break;
+      }
+    } else if (mode=="CHECKS") {
       for (const auto* name : {"A","B"}) {
         run(std::string(name)+"_replay",name,0,0,true,true,true);
         run(std::string(name)+"_jpeg",name,0,0,false,true,true);
@@ -393,6 +457,7 @@ std::string RunQ72(const std::string& mode, const std::string& output,
     "\"workers_closed\":true,\"sample\":" + Resources72() + "}\n");
   CheckRknn72("vision destroy",rc);
   Require(closed==expected_contexts && g_bq54_workers->closed(),"Q72 resource owner coverage");
+  if (mode=="DAEMON") WriteText(output+"/Q11_ENGINE_CLOSED.json","{\"state\":\"CLOSED\"}\n");
   if (failure) std::rethrow_exception(failure);
   std::ostringstream report;
   report << "{\"schema\":\"Q72_ROUTE_V1\",\"mode\":" << Quote(mode)

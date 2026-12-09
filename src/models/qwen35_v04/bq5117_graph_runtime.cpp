@@ -72,18 +72,19 @@ bq5113::FfnGraphSession* GraphRuntime::Get(std::size_t layer) const noexcept { r
 bq5113::FfnGraphSession* GraphRuntime::GetWidth(std::size_t layer,std::size_t width) const noexcept { if(layer>=24)return nullptr; if(width==8)return impl_->graph8[layer].get(); if(width==16)return impl_->graph16[layer].get(); return Get(layer); }
 std::size_t GraphRuntime::count() const noexcept { return impl_->graph_count; }
 void GraphRuntime::CloseAndRecord() {
-  std::ostringstream graph_close; graph_close << "{\"sessions\":["; bool first=true;
+  std::ostringstream graph_close; graph_close << "{\"sessions\":["; bool first=true, all_closed=true;
   for(std::size_t i=0;i<impl_->graphs.size();++i) if(impl_->graphs[i]) {
     auto& graph=*impl_->graphs[i];const auto runs=graph.successful_runs(),bytes=graph.model_bytes();const int rc=graph.Close();
     graph_close << (first?"":",") << "{\"layer\":" << i << ",\"successful_runs\":" << runs << ",\"model_bytes\":" << bytes << ",\"destroy_rc\":" << rc << "}";
-    first=false;impl_->svc.require(rc==0,"BQ5113 FFN graph destroy failed");
+    first=false; all_closed=all_closed && rc==0;
   }
   for(auto* set : {&impl_->graph8,&impl_->graph16}) for(std::size_t i=0;i<set->size();++i) if((*set)[i]) {
     auto& graph=*(*set)[i];const auto runs=graph.successful_runs(),bytes=graph.model_bytes();const int rc=graph.Close();
     graph_close<<(first?"":",")<<"{\"layer\":"<<i<<",\"successful_runs\":"<<runs<<",\"model_bytes\":"<<bytes<<",\"destroy_rc\":"<<rc<<"}";
-    first=false;impl_->svc.require(rc==0,"Q10 extra graph destroy failed");
+    first=false; all_closed=all_closed && rc==0;
   }
   graph_close << "]}";
   if(impl_->graph_count) impl_->svc.append_owned(impl_->output_root+"/BQ5113_FFN_GRAPH_CLOSED.json",graph_close.str()+"\n");
+  impl_->svc.require(all_closed,"one or more FFN graph destroys failed; all sessions attempted");
 }
 } // namespace bq5117

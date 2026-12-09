@@ -63,7 +63,7 @@ def run(event):
     boot = receipt['boot_id']
     before = None
     cfg = load(CONFIG)
-    with (ROOT / 'event.lock').open('a') as lock:
+    with Path(cfg['q11_device_lock']).open('a') as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             raw.mkdir()
@@ -77,6 +77,7 @@ def run(event):
                     'enabled JPEG differs from checked upload')
             require(before['mem_available_kib'] >= 6 * 1024**2, 'startup memory floor')
             argv, env = argv_env(cfg, 'TEXT_CANDIDATE', raw)
+            env['Q11_LOCK_FD'] = str(lock.fileno())
             env.update(QWEN_RUNTIME_PATH=cfg['runtime'], BQ63_PREFILL_HEAD='OFF', BQ62_VALIDATE_HEAD='SERIAL',
                        Q72_MODE='JPEG', Q72_JPEG=str(image), Q72_INPUT=str(event),
                        Q72_FIXTURE=cfg['fixture'], Q72_VISION=cfg['vision_model'], Q72_EVENT_ID_PATH=str(event))

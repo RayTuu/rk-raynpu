@@ -1,6 +1,6 @@
 id	kind	host_or_board	relative_path	sha256	bytes	consumer	prepare_command_or_source
-release:qwen35-text-rk3588-aarch64	external_release	host_and_board	qwen35-text-rk3588-aarch64	73f2cbf934cf8a3c63f8070601d8023e78c408faeefe4a1bc057af2f5c81493f	1906192	install	Get the matching ARM64 binary from GitHub Releases.
-release:qwen35-vision-rk3588-aarch64	external_release	host_and_board	qwen35-vision-rk3588-aarch64	8b54bf48072c29cd93d43181d2d9d00b069afb9513f1c0cf8b6ae1c69c5e5b37	8651856	install	Get the matching ARM64 binary from GitHub Releases.
+release:qwen35-text-rk3588-aarch64	external_release	host_and_board	qwen35-text-rk3588-aarch64	9ddbf61cb2ef900672b9c9fbab14c61cfcccc40398efdb24ff8a4b5ab852f5ea	1924416	install	Download the matching GitHub Release attachment into bin/.
+release:qwen35-vision-rk3588-aarch64	external_release	host_and_board	qwen35-vision-rk3588-aarch64	baee964205f4b747fca82847ab915d125bee0e01c0847c13a55830d86f500b20	8664600	install	Download the matching GitHub Release attachment into bin/.
 board:h24/assets/token_embedding.f32le.bin	external_shared	board	h24/assets/token_embedding.f32le.bin	91b62c11c47aa68048a8db37998b1796686ba78465155874a82d7852661bdd66	1017118720	text_runner,visual_runner,install	Reconstruct from the pinned preconverted RK3588 model bundle.
 board:h24/assets/weights_f32/L0_FFN_DOWN.W_NK.f32le.bin	external_shared	board	h24/assets/weights_f32/L0_FFN_DOWN.W_NK.f32le.bin	cd776f65ba064083c91503a5ac624289ff63682404092d3e8cf4cafe7e4a1dd0	14680064	text_runner,visual_runner,install	Reconstruct from the pinned preconverted RK3588 model bundle.
 board:h24/assets/weights_f32/L0_FFN_GATE.W_NK.f32le.bin	external_shared	board	h24/assets/weights_f32/L0_FFN_GATE.W_NK.f32le.bin	f08132f6e2895034a77515bb350c6dd80d681d5d4b0cd71a8917e8a0bff1f56d	14680064	text_runner,visual_runner,install	Reconstruct from the pinned preconverted RK3588 model bundle.
@@ -792,8 +792,8 @@ tokenizer:merges.txt	external_shared	host	merges.txt	a9d356d7bdf1ef4949e3e748e95
 tokenizer:tokenizer.json	external_shared	host	tokenizer.json	5f9e4d4901a92b997e463c1f46055088b6cca5ca61a6522d1b9f64c4bb81cb42	12807982	host_tokenizer	Fixed upstream tokenizer revision. See scripts/assets/download_assets.py.
 tokenizer:tokenizer_config.json	external_shared	host	tokenizer_config.json	49e2b6e395f959f077f1e992b338919c0d4a9732fc6e613995e06557f843500c	16709	host_tokenizer	Fixed upstream tokenizer revision. See scripts/assets/download_assets.py.
 tokenizer:vocab.json	external_shared	host	vocab.json	ce99b4cb2983d118806ce0a8b777a35b093e2000a503ebde25853284c9dfa003	6722759	host_tokenizer	Fixed upstream tokenizer revision. See scripts/assets/download_assets.py.
-bundle:README.md	bundled	host_and_board	README.md	f42b657d9f7477bffa7e786df9eedd944c4ed76843daf88c8d45965892e38ef7	5675	install	Included in the source snapshot.
-bundle:README_CN.md	bundled	host_and_board	README_CN.md	f1abf3860b1a2d1f6ac827aab314b7abbb42182c3b7fde81f2d951bc18405909	5310	install	Included in the source snapshot.
+bundle:README.md	bundled	host_and_board	README.md	065ca438bad49fca2302cf51673c75fe999e8efe30c21339010398bb029915e8	8573	install	Included in the source snapshot.
+bundle:README_CN.md	bundled	host_and_board	README_CN.md	9889d169bf7f44a6a4f2e160bcaf41a9bad1addd3f32425a760a0d44545d2d50	8140	install	Included in the source snapshot.
 bundle:assets/visual/fixture/delta.bin	bundled	host_and_board	assets/visual/fixture/delta.bin	f4efb22e2de6749e669587990f9754b616ba4dbae5ef2ef058802578e7a13b0b	8	install	Included in the source snapshot.
 bundle:assets/visual/fixture/grid.bin	bundled	host_and_board	assets/visual/fixture/grid.bin	4f4e4125b4f4650e669e646443bb6c1468449f2366872edb060aa01bb4b30f19	24	install	Included in the source snapshot.
 bundle:assets/visual/fixture/ids.bin	bundled	host_and_board	assets/visual/fixture/ids.bin	0b8c5c62db11383f1bba1b80b3abc596d0e12a732d6077c20af99e3943cc5207	1760	install	Included in the source snapshot.
@@ -804,13 +804,15 @@ bundle:assets/visual/images/A.jpg	bundled	host_and_board	assets/visual/images/A.
 bundle:assets/visual/images/B.jpg	bundled	host_and_board	assets/visual/images/B.jpg	5744653239a490777605eb89b59c29f02c25bfac687bdcf041bd30fcfe809a5e	31807	install	Included in the source snapshot.
 bundle:assets/visual/images/README.md	bundled	host_and_board	assets/visual/images/README.md	87ae6e6b6a50faa17712cf9aedf3b395249957d2fb4da9b7b59ef9f9b17e8914	556	install	Included in the source snapshot.
 bundle:assets/visual/images/bad.jpg	bundled	host_and_board	assets/visual/images/bad.jpg	23e5c96c789570b1a740a7463526bb846d97506642e12a6a5e6b9b3b7a90cd5f	11	install	Included in the source snapshot.
-bundle:deploy/ask_image.py	bundled	host_and_board	deploy/ask_image.py	3fb59052676c1a2ce7e8aa883cde23b38ff9bb238a52b034318e24a70fc3bca4	9361	install	Included in the source snapshot.
+bundle:deploy/ask_image.py	bundled	host_and_board	deploy/ask_image.py	a9a36717f20d347b55809e48e2c9fd438ea25084fc1aaa4bfc8858c50ad95b23	14530	install	Included in the source snapshot.
 bundle:deploy/assets_check.py	bundled	host_and_board	deploy/assets_check.py	48d1e2a82b0718e1e2f4baff16e09004e5d6303ec1b342c4b954c06a94d0fc0a	1697	install	Included in the source snapshot.
-bundle:deploy/board_text/board_control.py	bundled	host_and_board	deploy/board_text/board_control.py	7ef271d38b5b571e0fc26ae070c85a63b1da87527d2ef899b3434b05eaf2337b	16390	install	Included in the source snapshot.
-bundle:deploy/board_visual/board_control.py	bundled	host_and_board	deploy/board_visual/board_control.py	a1e401fa01a4686495f07c00110e15dc11d890e82b5f6c5748ec037d60567820	9837	install	Included in the source snapshot.
-bundle:deploy/board_visual/board_image.py	bundled	host_and_board	deploy/board_visual/board_image.py	9274fff52c92f9b99208ed65cd8f4d9a781ac2f15129b68bc23bcf633d58c4fd	8534	install	Included in the source snapshot.
-bundle:deploy/config.example.json	bundled	host_and_board	deploy/config.example.json	06963f7c7d44a018f8a948407bb4565f56e9114897048c4a7248399a4018fade	1044	install	Included in the source snapshot.
-bundle:deploy/generate.py	bundled	host_and_board	deploy/generate.py	f3ce541d75295bd69787e0e4134a08304d5e5281b53e994c252b26128d9c6a14	9274	install	Included in the source snapshot.
-bundle:deploy/install.py	bundled	host_and_board	deploy/install.py	613db44462bc5e13afe2009bdcdd7642c31e1381c12423be71789cdbd1ad4032	9367	install	Included in the source snapshot.
+bundle:deploy/board_text/board_control.py	bundled	host_and_board	deploy/board_text/board_control.py	c5fd3d489b223c2db10e1aeb84f4c091162a731d4773c50c6e88f9325c207081	19276	install	Included in the source snapshot.
+bundle:deploy/board_visual/board_control.py	bundled	host_and_board	deploy/board_visual/board_control.py	0140ea9db3504f5a6e4d2d6f1f23be8168b56c32d2d9d9e552a66d5ccab84382	9972	install	Included in the source snapshot.
+bundle:deploy/board_visual/board_image.py	bundled	host_and_board	deploy/board_visual/board_image.py	ba96cd504a38b5e51f26b347cb8278c9616078033da219b7cd4531ef3869d273	8593	install	Included in the source snapshot.
+bundle:deploy/config.example.json	bundled	host_and_board	deploy/config.example.json	c4cafee9093cf85fef9791964ced0402cb1b55d89e59719be3aa2c58cd83afc0	1044	install	Included in the source snapshot.
+bundle:deploy/generate.py	bundled	host_and_board	deploy/generate.py	20171d89e75b77afc9b304173426cce55db97430de36987a9c96e4bfff808f1d	11946	install	Included in the source snapshot.
+bundle:deploy/install.py	bundled	host_and_board	deploy/install.py	24a8fd5dc2eba8d1002fb6d9de897baf481898d1d01bd37f9b33ec01cf6d98a6	9689	install	Included in the source snapshot.
 bundle:deploy/runtime_settings.json	bundled	host_and_board	deploy/runtime_settings.json	2c643014409d50beecc79503eda67d5ac8fc0c368167d510051b2a26e7b8c59d	4184	install	Included in the source snapshot.
 bundle:deploy/visual_submit.py	bundled	host_and_board	deploy/visual_submit.py	50166cc5bd02d9551c86c7ac2cdb35962939f138d6182de7342f5122536c6b64	1532	install	Included in the source snapshot.
+bundle:deploy/board_text/q11_daemon.py	bundled	host_and_board	deploy/board_text/q11_daemon.py	5ba0309b0113963d2832b50e3be22bd4bdfeae9a3639489c2990ea3ac16e1ad4	13539	install	Included in the candidate source snapshot.
+bundle:deploy/board_visual/q11_visual_daemon.py	bundled	host_and_board	deploy/board_visual/q11_visual_daemon.py	b4939d184d4536c5534a46f9ca500cc9f4efe0511ad19e68cac9bb39491d751c	10318	install	Included in the candidate source snapshot.

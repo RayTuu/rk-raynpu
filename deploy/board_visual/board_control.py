@@ -143,8 +143,10 @@ def wait_for_child(argv, env, directory, ready, limits, expected_runtime=None, a
             os.sched_setaffinity(0, {4, 5, 6, 7})
 
     with (directory / "stdout.log").open("xb") as out, (directory / "stderr.log").open("xb") as err:
+        inherited_lock=env.get('Q11_LOCK_FD')
         with subprocess.Popen(argv, cwd=directory, env=env, stdin=subprocess.DEVNULL, stdout=out, stderr=err,
-                              start_new_session=True, preexec_fn=limit if affinity else None) as proc:
+                              start_new_session=True, preexec_fn=limit if affinity else None,
+                              pass_fds=(int(inherited_lock),) if inherited_lock else ()) as proc:
             child = identity(proc.pid)
             boot = read(BOOT)
             atomic(directory / "RUNNING.json", {

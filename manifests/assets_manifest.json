@@ -2,28 +2,28 @@
   "schema": "RK_RAYNPU_ASSETS_V1",
   "model_revision": "2fc06364715b967f1860aea9cf38778875588b17",
   "runtime_sha256": "d31fc19c85b85f6091b2bd0f6af9d962d5264a4e410bfb536402ec92bac738e8",
-  "text_binary_sha256": "73f2cbf934cf8a3c63f8070601d8023e78c408faeefe4a1bc057af2f5c81493f",
-  "visual_binary_sha256": "8b54bf48072c29cd93d43181d2d9d00b069afb9513f1c0cf8b6ae1c69c5e5b37",
+  "text_binary_sha256": "9ddbf61cb2ef900672b9c9fbab14c61cfcccc40398efdb24ff8a4b5ab852f5ea",
+  "visual_binary_sha256": "baee964205f4b747fca82847ab915d125bee0e01c0847c13a55830d86f500b20",
   "assets": [
     {
       "id": "release:qwen35-text-rk3588-aarch64",
       "kind": "external_release",
       "host_or_board": "host_and_board",
       "relative_path": "qwen35-text-rk3588-aarch64",
-      "sha256": "73f2cbf934cf8a3c63f8070601d8023e78c408faeefe4a1bc057af2f5c81493f",
-      "bytes": 1906192,
+      "sha256": "9ddbf61cb2ef900672b9c9fbab14c61cfcccc40398efdb24ff8a4b5ab852f5ea",
+      "bytes": 1924416,
       "consumer": "install",
-      "prepare_command_or_source": "Get the matching ARM64 binary from GitHub Releases."
+      "prepare_command_or_source": "Download the matching GitHub Release attachment into bin/."
     },
     {
       "id": "release:qwen35-vision-rk3588-aarch64",
       "kind": "external_release",
       "host_or_board": "host_and_board",
       "relative_path": "qwen35-vision-rk3588-aarch64",
-      "sha256": "8b54bf48072c29cd93d43181d2d9d00b069afb9513f1c0cf8b6ae1c69c5e5b37",
-      "bytes": 8651856,
+      "sha256": "baee964205f4b747fca82847ab915d125bee0e01c0847c13a55830d86f500b20",
+      "bytes": 8664600,
       "consumer": "install",
-      "prepare_command_or_source": "Get the matching ARM64 binary from GitHub Releases."
+      "prepare_command_or_source": "Download the matching GitHub Release attachment into bin/."
     },
     {
       "id": "board:h24/assets/token_embedding.f32le.bin",
@@ -7940,8 +7940,8 @@
       "kind": "bundled",
       "host_or_board": "host_and_board",
       "relative_path": "README.md",
-      "sha256": "f42b657d9f7477bffa7e786df9eedd944c4ed76843daf88c8d45965892e38ef7",
-      "bytes": 5675,
+      "sha256": "065ca438bad49fca2302cf51673c75fe999e8efe30c21339010398bb029915e8",
+      "bytes": 8573,
       "consumer": "install",
       "prepare_command_or_source": "Included in the source snapshot."
     },
@@ -7950,8 +7950,8 @@
       "kind": "bundled",
       "host_or_board": "host_and_board",
       "relative_path": "README_CN.md",
-      "sha256": "f1abf3860b1a2d1f6ac827aab314b7abbb42182c3b7fde81f2d951bc18405909",
-      "bytes": 5310,
+      "sha256": "9889d169bf7f44a6a4f2e160bcaf41a9bad1addd3f32425a760a0d44545d2d50",
+      "bytes": 8140,
       "consumer": "install",
       "prepare_command_or_source": "Included in the source snapshot."
     },
@@ -8060,8 +8060,8 @@
       "kind": "bundled",
       "host_or_board": "host_and_board",
       "relative_path": "deploy/ask_image.py",
-      "sha256": "3fb59052676c1a2ce7e8aa883cde23b38ff9bb238a52b034318e24a70fc3bca4",
-      "bytes": 9361,
+      "sha256": "a9a36717f20d347b55809e48e2c9fd438ea25084fc1aaa4bfc8858c50ad95b23",
+      "bytes": 14530,
       "consumer": "install",
       "prepare_command_or_source": "Included in the source snapshot."
     },
@@ -8080,8 +8080,8 @@
       "kind": "bundled",
       "host_or_board": "host_and_board",
       "relative_path": "deploy/board_text/board_control.py",
-      "sha256": "7ef271d38b5b571e0fc26ae070c85a63b1da87527d2ef899b3434b05eaf2337b",
-      "bytes": 16390,
+      "sha256": "c5fd3d489b223c2db10e1aeb84f4c091162a731d4773c50c6e88f9325c207081",
+      "bytes": 19276,
       "consumer": "install",
       "prepare_command_or_source": "Included in the source snapshot."
     },
@@ -8090,8 +8090,8 @@
       "kind": "bundled",
       "host_or_board": "host_and_board",
       "relative_path": "deploy/board_visual/board_control.py",
-      "sha256": "a1e401fa01a4686495f07c00110e15dc11d890e82b5f6c5748ec037d60567820",
-      "bytes": 9837,
+      "sha256": "0140ea9db3504f5a6e4d2d6f1f23be8168b56c32d2d9d9e552a66d5ccab84382",
+      "bytes": 9972,
       "consumer": "install",
       "prepare_command_or_source": "Included in the source snapshot."
     },
@@ -8100,8 +8100,8 @@
       "kind": "bundled",
       "host_or_board": "host_and_board",
       "relative_path": "deploy/board_visual/board_image.py",
-      "sha256": "9274fff52c92f9b99208ed65cd8f4d9a781ac2f15129b68bc23bcf633d58c4fd",
-      "bytes": 8534,
+      "sha256": "ba96cd504a38b5e51f26b347cb8278c9616078033da219b7cd4531ef3869d273",
+      "bytes": 8593,
       "consumer": "install",
       "prepare_command_or_source": "Included in the source snapshot."
     },
@@ -8110,7 +8110,7 @@
       "kind": "bundled",
       "host_or_board": "host_and_board",
       "relative_path": "deploy/config.example.json",
-      "sha256": "06963f7c7d44a018f8a948407bb4565f56e9114897048c4a7248399a4018fade",
+      "sha256": "c4cafee9093cf85fef9791964ced0402cb1b55d89e59719be3aa2c58cd83afc0",
       "bytes": 1044,
       "consumer": "install",
       "prepare_command_or_source": "Included in the source snapshot."
@@ -8120,8 +8120,8 @@
       "kind": "bundled",
       "host_or_board": "host_and_board",
       "relative_path": "deploy/generate.py",
-      "sha256": "f3ce541d75295bd69787e0e4134a08304d5e5281b53e994c252b26128d9c6a14",
-      "bytes": 9274,
+      "sha256": "20171d89e75b77afc9b304173426cce55db97430de36987a9c96e4bfff808f1d",
+      "bytes": 11946,
       "consumer": "install",
       "prepare_command_or_source": "Included in the source snapshot."
     },
@@ -8130,8 +8130,8 @@
       "kind": "bundled",
       "host_or_board": "host_and_board",
       "relative_path": "deploy/install.py",
-      "sha256": "613db44462bc5e13afe2009bdcdd7642c31e1381c12423be71789cdbd1ad4032",
-      "bytes": 9367,
+      "sha256": "24a8fd5dc2eba8d1002fb6d9de897baf481898d1d01bd37f9b33ec01cf6d98a6",
+      "bytes": 9689,
       "consumer": "install",
       "prepare_command_or_source": "Included in the source snapshot."
     },
@@ -8154,6 +8154,26 @@
       "bytes": 1532,
       "consumer": "install",
       "prepare_command_or_source": "Included in the source snapshot."
+    },
+    {
+      "id": "bundle:deploy/board_text/q11_daemon.py",
+      "kind": "bundled",
+      "host_or_board": "host_and_board",
+      "relative_path": "deploy/board_text/q11_daemon.py",
+      "sha256": "5ba0309b0113963d2832b50e3be22bd4bdfeae9a3639489c2990ea3ac16e1ad4",
+      "bytes": 13539,
+      "consumer": "install",
+      "prepare_command_or_source": "Included in the candidate source snapshot."
+    },
+    {
+      "id": "bundle:deploy/board_visual/q11_visual_daemon.py",
+      "kind": "bundled",
+      "host_or_board": "host_and_board",
+      "relative_path": "deploy/board_visual/q11_visual_daemon.py",
+      "sha256": "b4939d184d4536c5534a46f9ca500cc9f4efe0511ad19e68cac9bb39491d751c",
+      "bytes": 10318,
+      "consumer": "install",
+      "prepare_command_or_source": "Included in the candidate source snapshot."
     }
   ]
 }

@@ -80,12 +80,17 @@ def fetch_event(board: str, remote_event: str, local_dir: Path) -> None:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("action", nargs="?", choices=("start", "status", "stop"))
+    ap.add_argument("--resident", action="store_true")
+    ap.add_argument("--auto-start", action="store_true")
+    ap.add_argument("--idle-timeout", type=int, default=600)
     ap.add_argument("--config", type=Path, default=HERE / "config.json")
     ap.add_argument("--precision", choices=("float", "w8a8"), default="float")
     ap.add_argument("--prompt")
     ap.add_argument("--ids-file", type=Path)
     ap.add_argument("--event")
-    ap.add_argument("--cap-only", action="store_true", help="research-only cap16; default follows natural EOS")
+    ap.add_argument("--cap-only", action="store_true", help="continue until max-new-tokens instead of stopping at EOS")
+    ap.add_argument("--max-new-tokens", type=int, default=64, help="maximum published IDs (1..255, default 64)")
     ap.add_argument("--prefill-width", choices=("M25", "P25PAD", "M1", "P0", "M8", "M16", "AUTO20"), default="AUTO20")
     ap.add_argument("--capacity", type=int, choices=(64, 128, 256), default=None)
     ap.add_argument("--mode", choices=("CHECKS", "TIMING", "QUALITY"), default="CHECKS")
@@ -95,6 +100,18 @@ def main() -> int:
         if not Path(cfg[key]).is_absolute(): cfg[key] = str((cfg_path.parent / cfg[key]).resolve())
     if os.path.dirname(cfg["tokenizer_python"]) and not Path(cfg["tokenizer_python"]).is_absolute():
         cfg["tokenizer_python"] = str((cfg_path.parent / cfg["tokenizer_python"]).resolve())
+    if args.action:
+        if args.prompt or args.ids_file or args.resident or args.auto_start:
+            ap.error("management actions cannot contain a prompt or --resident")
+        if not 30 <= args.idle_timeout <= 86400: ap.error("idle timeout must be 30..86400")
+        text = cfg["text"]; board = os.environ.get("RK_RAYNPU_BOARD", cfg["board"])
+        cmd = ["python3", text["board_root"] + "/q11_daemon.py", args.action]
+        if args.action == "start": cmd += ["--binary-sha",text["binary_sha256"],"--runtime-sha",text["runtime_sha256"],"--idle",str(args.idle_timeout)]
+        ssh(board,shlex.join(cmd)); return 0
+    if args.auto_start and not args.resident: ap.error("--auto-start requires --resident")
+    if args.resident and args.prefill_width != "AUTO20": ap.error("resident requires AUTO20")
+    if not 1 <= args.max_new_tokens <= 255:
+        ap.error("--max-new-tokens must be in 1..255")
     if args.precision != "float":
         print("this release supports only --precision float", file=sys.stderr)
         return 3
@@ -121,9 +138,12 @@ def main() -> int:
             ids = list(struct.unpack("<%dq" % (len(raw)//8), raw))
         else:
             ids = tokenizer_call(cfg, "encode", args.prompt)
-        if not 1 <= len(ids) <= 241: raise ValueError(f"input has {len(ids)} IDs; supported range is 1..241")
+        if not 1 <= len(ids) <= 255: raise ValueError(f"input has {len(ids)} IDs; supported range is 1..255")
         if any(v < 0 or v >= 248320 for v in ids): raise ValueError("input ID outside vocabulary")
-        args.capacity = args.capacity or (64 if len(ids) <= 49 else 128 if len(ids) <= 113 else 256)
+        total = len(ids) + args.max_new_tokens - 1
+        if total > 256: raise ValueError("input plus max-new-tokens exceeds 256 slots")
+        args.capacity = args.capacity or next(c for c in (64,128,256) if total <= c)
+        if total > args.capacity: raise ValueError("explicit capacity is too small")
         data = struct.pack("<%dq" % len(ids), *ids); local_input = stage / "input_ids.i64le.bin"; local_input.write_bytes(data)
         input_sha = sha_bytes(data); receipt.update({"input_ids":ids,"input_count":len(ids),"input_sha256":input_sha})
         remote_dir = f'{text["board_root"]}/inputs/public/{event}'; remote_input = remote_dir + "/input_ids.i64le.bin"
@@ -135,7 +155,21 @@ def main() -> int:
                f'--build {text["build"]} --binary-sha {text["binary_sha256"]} '
                f'--runtime-sha {text["runtime_sha256"]} --mode {args.mode} --head-policy VOCAB3_PAR '
                f'--prefill-validate-head {text["prefill_validate_head"]} --validate-head {text["validate_head"]} --capacity {args.capacity} --prefill-width {args.prefill_width}'
-               + (' --cap-only' if args.cap_only else ''))
+               + f' --max-new-tokens {args.max_new_tokens}' + (' --cap-only' if args.cap_only else ''))
+        if args.resident:
+            daemon = ["python3",text["board_root"] + "/q11_daemon.py"]
+            if args.auto_start:
+                try: ssh(board,shlex.join(daemon+["status"]))
+                except subprocess.CalledProcessError:
+                    ssh(board,shlex.join(daemon+["start","--binary-sha",text["binary_sha256"],"--runtime-sha",text["runtime_sha256"],"--idle",str(args.idle_timeout)]))
+                for attempt in range(600):
+                    try:
+                        result=subprocess.run([*ssh_prefix("ssh"),board,shlex.join(daemon+["status"])],text=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+                        if result.returncode==0 and json.loads(result.stdout).get("state")=="READY": break
+                    except (ValueError,OSError): pass
+                    time.sleep(1)
+                else: raise RuntimeError("resident instance did not become READY; inspect original owner")
+            cmd=shlex.join(daemon+["infer","--event",event,"--input",remote_input,"--cap",str(args.max_new_tokens),"--capacity",str(args.capacity)]+(["--cap-only"] if args.cap_only else []))
         try: ssh(board, cmd)
         except subprocess.CalledProcessError as error: receipt["board_command_rc"] = error.returncode
         board_dir = stage / "board"; board_dir.mkdir()

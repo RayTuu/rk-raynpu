@@ -114,6 +114,7 @@ def main():
     text_config = {'shared_root': shared, 'board_root': textroot, 'package_root': shared + '/h24',
                    'runtime_path': shared + '/runtime/librknnrt.so', 'runtime_env_path': textroot + '/runtime_env.json',
                    'binary_path': text_binary, 'asset_sha256': asset_sha}
+    text_config['q11_device_lock'] = board_path(config.get('q11_device_lock', install + '/npu_owner.lock'))
     visual_config = {'allowed_roots': [shared, visroot], 'candidate': visual_binary,
                      'candidate_sha256': visual['binary_sha256'], 'package': shared + '/h24',
                      'h04_input': shared + '/h24/inputs/CASE_H04_D32', 'runtime': shared + '/runtime/librknnrt.so',
@@ -121,6 +122,7 @@ def main():
                      'runtime_env': {**env, 'Q72_DUMP_TENSORS': '1' if dump_tensors else '0'},
                      'asset_sha256': {**asset_sha, visual_binary: visual['binary_sha256']},
                      'minimum_free_bytes': 2 * 1024**3}
+    visual_config['q11_device_lock'] = board_path(config.get('q11_device_lock', install + '/npu_owner.lock'))
     for entry in entries:
         if entry['relative_path'].startswith('assets/visual/fixture/'):
             visual_config['asset_sha256'][visroot + '/fixture/' + Path(entry['relative_path']).name] = entry['sha256']
@@ -133,8 +135,9 @@ def main():
             directory.mkdir(parents=True)
         shutil.copytree(REPO / 'assets/visual/fixture', vision / 'fixture')
         shutil.copy2(HERE / 'board_text/board_control.py', text / 'board_control.py')
+        shutil.copy2(HERE / 'board_text/q11_daemon.py', text / 'q11_daemon.py')
         shutil.copy2(HERE / 'visual_submit.py', vision / 'visual_submit.py')
-        for script in ['board_control.py', 'board_image.py']:
+        for script in ['board_control.py', 'board_image.py', 'q11_visual_daemon.py']:
             shutil.copy2(HERE / 'board_visual' / script, deployed / script)
         for directory, filename in [(text, BINARIES['text']), (vision, BINARIES['visual'])]:
             executable = directory / 'bin' / filename

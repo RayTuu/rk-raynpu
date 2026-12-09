@@ -8826,6 +8826,7 @@ std::string RunQ4_2Route(const std::string& package_root, const std::string& inp
                          const std::string& mode, std::size_t timing_round) {
   Require(IsKnownQ4_2Route(route), "unknown B-Q4-11 route");
   const bool q10_text = std::getenv("Q10_MODE") != nullptr;
+  const bool q11_daemon = q10_text && std::string(std::getenv("Q10_MODE")) == "DAEMON";
   g_bq54_event_output_root = output_root;
   g_bq55_ffn_fixture_root.clear();
   if (g_bq55_capture_ffn_fixtures) {
@@ -8980,14 +8981,21 @@ std::string RunQ4_2Route(const std::string& package_root, const std::string& inp
   VerifyPackageFile(input_root, "token_embedding.f32le.bin", input_files);
   if (!q10_text) VerifyPackageFile(input_root, "prefill_ids.i64le.bin", input_files);
   const char* q10_ids_path = q10_text ? std::getenv("Q10_PREFILL_IDS") : nullptr;
-  if (q10_text)
+  if (q10_text && !q11_daemon)
     Require(q10_ids_path != nullptr && q10_ids_path[0] == '/',
             "Q10_TEXT requires an absolute Q10_PREFILL_IDS path");
-  std::vector<int64_t> ids = ReadI64(q10_text ? std::string(q10_ids_path) :
+  std::vector<int64_t> ids = q11_daemon ? std::vector<int64_t>{} : ReadI64(q10_text ? std::string(q10_ids_path) :
                                       input_root + "/prefill_ids.i64le.bin");
-  if (q10_text) {
-    Require(route == "H24_GREEDY_MM" && ids.size() >= 1 && ids.size() <= 241,
-            "Q10_TEXT requires the autonomous H24 route and a 1..241 prompt");
+  if (q10_text && !q11_daemon) {
+    Require(route == "H24_GREEDY_MM" && ids.size() >= 1 && ids.size() <= 255 &&
+            ids.size() + Q10MaxNewTokens() - 1 <= Q10RequestCapacity(),
+            "Q10_TEXT requires H24 and a prompt/cap within request capacity");
+    for (const auto token : ids) Require(token >= 0 && token < 248320, "Q10 input token is outside vocabulary");
+    if (const char* fixed = std::getenv("Q10_FIXED_FEEDBACK_IDS")) {
+      const auto feedback_ids = ReadI64(fixed);
+      Require(feedback_ids.size() <= Q10MaxNewTokens() - 1, "Q10 fixed feedback exceeds cap Decode slots");
+      for (const auto token : feedback_ids) Require(token >= 0 && token < 248320, "Q10 feedback token outside vocabulary");
+    }
     g_prefill_tokens = ids.size();
   }
   std::vector<int64_t> q5_ids_b;
@@ -9344,6 +9352,64 @@ std::string RunQ4_2Route(const std::string& package_root, const std::string& inp
       return RunQ10Recovery(q10_mode, output_root, ids, engines,
                             *bq5117_ffn_graphs, *route_head_backend, q510_expected_owners,
                             matmul_engine_load_ms, graph_engine_wall_ms);
+    state::RequestState q11_request(g_active_layers, Q10RequestCapacity());
+    if (q11_daemon) {
+      Require(q11_request.capacity() == 256, "Q11 daemon requires physical C256");
+      const char* fifo = std::getenv("Q11_COMMAND_FIFO");
+      const char* event_base = std::getenv("Q11_DAEMON_EVENTS");
+      Require(fifo && event_base && fifo[0]=='/' && event_base[0]=='/', "Q11 daemon IPC paths required");
+      WriteText(output_root+"/Q11_ENGINE_READY.json", "{\"state\":\"READY\",\"physical_capacity\":256}\n");
+      std::ifstream commands(fifo);
+      Require(static_cast<bool>(commands), "Q11 daemon command FIFO open failed");
+      for (std::string line; std::getline(commands,line);) {
+        if (line == "STOP") break;
+        std::istringstream in(line);
+        std::string event, cap, capacity, stop, extra;
+        if (!(in >> event >> cap >> capacity >> stop) || (in >> extra) || event.empty() ||
+            event.size()>100 || !std::all_of(event.begin(), event.end(), [](unsigned char c) {
+              return (c>='A' && c<='Z') || (c>='0' && c<='9') || c=='-' || c=='_';
+            })) continue;
+        const std::string root=std::string(event_base)+"/"+event;
+        try {
+          Require(::setenv("Q10_MAX_NEW_TOKENS",cap.c_str(),1)==0 &&
+                  ::setenv("Q10_REQUEST_CAPACITY",capacity.c_str(),1)==0 &&
+                  ::setenv("Q10_STOP_POLICY",stop.c_str(),1)==0, "Q11 parameter setup failed");
+          const auto request_ids=ReadI64(root+"/input_ids.i64le.bin");
+          g_prefill_tokens=request_ids.size();
+          const char* acceptance_fault=std::getenv("Q11_ACCEPTANCE_FAIL_EVENT");
+          const bool inject=acceptance_fault && event==acceptance_fault;
+          if (inject) Require(::setenv("Q10_FAIL_STAGE","Q11_DECODE_LAYER",1)==0, "Q11 fault setup failed");
+          const std::string result=RunQ10Text("CHECKS",root+"/run",request_ids,engines,
+              *bq5117_ffn_graphs,*route_head_backend,q510_expected_owners,
+              matmul_engine_load_ms,graph_engine_wall_ms,q11_request);
+          Require(!inject, "Q11 acceptance fault did not fire");
+          WriteText(root+"/ENGINE_DONE.tmp", "{\"state\":\"PASS\"}\n");
+        } catch (const std::exception& error) {
+          (void)::unsetenv("Q10_FAIL_STAGE");
+          Require(g_bq54_workers && g_bq54_workers->quiescent(), "Q11 failed request workers not drained");
+          const bool audited=std::string(error.what())=="Q10_INJECT_PREFILL_LAYER_4" && !g_q11_acceptance_before.empty();
+          bool state_equal=false;
+          if (audited) {
+            const auto after=Q10EffectiveStateBytes(q11_request.Snapshot());
+            state_equal=(after==g_q11_acceptance_before && q11_request.position()==g_q11_acceptance_position);
+            Q10SaveBytes(root+"/run/fault/after.bin",after);
+          }
+          q11_request.Reset();
+          WriteText(root+"/ENGINE_DONE.tmp", "{\"state\":\"FAIL\",\"error\":"+Quote(error.what())+
+              ",\"worker_quiescent\":true,\"reset_position\":"+std::to_string(q11_request.position())+
+              ",\"rollback_audited\":"+(audited?"true":"false")+
+              ",\"valid_state_equal\":"+(state_equal?"true":"false")+
+              ",\"before_published\":"+std::to_string(audited?g_q11_acceptance_published:0)+
+              ",\"before_feedback\":"+std::to_string(audited?g_q11_acceptance_feedback:0)+"}\n");
+          g_q11_acceptance_before.clear();
+        }
+        Require(::rename((root+"/ENGINE_DONE.tmp").c_str(),(root+"/ENGINE_DONE.json").c_str())==0,
+                "Q11 engine completion rename failed");
+      }
+      Q11CloseTextOwner(q11_request, engines, *bq5117_ffn_graphs, *route_head_backend, q510_expected_owners, output_root);
+      WriteText(output_root+"/Q11_ENGINE_CLOSED.json", "{\"state\":\"CLOSED\"}\n");
+      return "{\"schema\":\"Q11_ENGINE_V1\",\"state\":\"CLOSED\"}";
+    }
     if (const char* sequence = std::getenv("Q10_SEQUENCE_IDS")) {
       std::ifstream input(sequence);
       Require(static_cast<bool>(input), "Q10 sequence input list missing");
@@ -9357,18 +9423,39 @@ std::string RunQ4_2Route(const std::string& package_root, const std::string& inp
       for (std::size_t i=0;i<paths.size();++i) {
         const std::string label=paths.size()==5 ? standard_labels[i] : "REQUEST_"+std::to_string(i);
         const auto request_ids=ReadI64(paths[i]);
-        const auto route_result=RunQ10Text(q10_mode, output_root+"/"+label, request_ids, engines,
-            *bq5117_ffn_graphs, *route_head_backend, q510_expected_owners,
-            matmul_engine_load_ms, graph_engine_wall_ms, i+1==paths.size());
+        g_prefill_tokens = request_ids.size();
+        const char* fail_at = std::getenv("Q11_SEQUENCE_FAIL_AT");
+        const bool inject = fail_at && std::string(fail_at) == std::to_string(i);
+        if (inject) Require(::setenv("Q10_FAIL_STAGE", "DECODE_BEFORE_COMMIT", 1) == 0, "Q11 fault setup failed");
+        std::string route_result;
+        try {
+          route_result=RunQ10Text(q10_mode, output_root+"/"+label, request_ids, engines,
+              *bq5117_ffn_graphs, *route_head_backend, q510_expected_owners,
+              matmul_engine_load_ms, graph_engine_wall_ms, q11_request);
+          Require(!inject, "Q11 requested sequence fault did not fire");
+        } catch (const std::exception& error) {
+          if (inject) (void)::unsetenv("Q10_FAIL_STAGE");
+          if (!inject || std::string(error.what()) != "Q10_INJECT_DECODE_BEFORE_COMMIT") throw;
+          Require(g_bq54_workers && g_bq54_workers->quiescent(), "Q11 sequence fault workers not drained");
+          const auto before_reset = q11_request.position();
+          q11_request.Reset();
+          Require(q11_request.position() == 0, "Q11 fault reset failed");
+          route_result="{\"status\":\"injected_failure\",\"error\":"+Quote(error.what())+
+                       ",\"position_before_reset\":"+std::to_string(before_reset)+
+                       ",\"position_after_reset\":0,\"worker_quiescent\":true}";
+        }
         aggregate+=(i ? "," : "")+std::string("{\"label\":")+Quote(label)+",\"input\":"+Quote(paths[i])+",\"result\":"+route_result+"}";
       }
       aggregate+="]}";
       WriteText(output_root+"/route_report.json",aggregate+"\n");
+      Q11CloseTextOwner(q11_request, engines, *bq5117_ffn_graphs, *route_head_backend, q510_expected_owners, output_root);
       return aggregate;
     }
-    return RunQ10Text(q10_mode, output_root, ids, engines,
+    const auto result = RunQ10Text(q10_mode, output_root, ids, engines,
                       *bq5117_ffn_graphs, *route_head_backend, q510_expected_owners,
-                      matmul_engine_load_ms, graph_engine_wall_ms);
+                      matmul_engine_load_ms, graph_engine_wall_ms, q11_request);
+    Q11CloseTextOwner(q11_request, engines, *bq5117_ffn_graphs, *route_head_backend, q510_expected_owners, output_root);
+    return result;
   }
   if (const char* vision = std::getenv("Q712_MODE")) {
     Require(mode == "q5-sequence" && route == "H24_GREEDY_MM" && bq5113_graph_count == 24 &&
